@@ -1,5 +1,13 @@
 # autoresearch
 
+This project supports two research modes:
+1. **GPT language model** — original mode (`train.py`, `prepare.py`)
+2. **GNN recommendation system** — new mode (`train_gnn.py`, `prepare_gnn.py`)
+
+> To run GNN experiments, follow the GNN section at the bottom of this file.
+
+---
+
 This is an experiment to have the LLM do its own research.
 
 ## Setup
@@ -112,3 +120,109 @@ The idea is that you are a completely autonomous researcher trying things out. I
 **NEVER STOP**: Once the experiment loop has begun (after the initial setup), do NOT pause to ask the human if you should continue. Do NOT ask "should I keep going?" or "is this a good stopping point?". The human might be asleep, or gone from a computer and expects you to continue working *indefinitely* until you are manually stopped. You are autonomous. If you run out of ideas, think harder — read papers referenced in the code, re-read the in-scope files for new angles, try combining previous near-misses, try more radical architectural changes. The loop runs until the human interrupts you, period.
 
 As an example use case, a user might leave you running while they sleep. If each experiment takes you ~5 minutes then you can run approx 12/hour, for a total of about 100 over the duration of the average human sleep. The user then wakes up to experimental results, all completed by you while they slept!
+
+---
+
+# GNN Recommendation System (LightGCN + PyTorch Geometric)
+
+## Dataset
+
+Retail interaction data from Amazon Reviews 2023 (`All_Beauty` by default).
+Prepared once with `uv run prepare_gnn.py`.  Data lives in `~/.cache/autoresearch_gnn/`.
+
+## Setup for GNN experiments
+
+1. **Agree on a run tag** and create branch `autoresearch/<tag>-gnn`.
+2. **Prepare data** (once): `uv run prepare_gnn.py`
+3. **Read in-scope files**:
+   - `prepare_gnn.py` — fixed constants, data loading, evaluation protocol. **Do not modify.**
+   - `train_gnn.py` — the file you modify: model, optimizer, hyperparameters, training loop.
+4. **Initialize results.tsv** with header row.
+5. **Run baseline**: `uv run train_gnn.py > run.log 2>&1`
+
+## GNN Experimentation
+
+**The only file you edit is `train_gnn.py`.**
+
+You CAN change:
+- `EMBEDDING_DIM` — user/item embedding size (64 default, try 128, 256)
+- `NUM_LAYERS` — LightGCN propagation depth (3 default, try 2, 4)
+- `BATCH_SIZE` — samples per step (try 1024, 4096)
+- `LR`, `L2_REG` — learning rate and regularisation strength
+- `WARMUP_STEPS`, `LR_DECAY` — learning rate schedule
+- `EVAL_INTERVAL` — evaluation frequency
+- Model architecture: replace LightGCN with NGCF, GraphSAGE, GAT, etc.
+- Optimiser: try SGD with momentum, AdamW, or Lion
+- Loss function: try softmax loss, WARP loss, margin ranking loss
+- Negative sampling: try popularity-biased negatives, hard negatives
+
+You CANNOT:
+- Modify `prepare_gnn.py` (fixed data pipeline and constants)
+- Change `EVAL_K` or the evaluation protocol
+- Install packages not already in `pyproject.toml`
+
+## Goal
+
+**Maximise `val_hr10` (Hit Rate @ 10 on the validation set).**
+Higher is better (unlike BPB in the GPT mode where lower is better).
+
+## Output format
+
+```
+---
+val_hr10:         0.042300
+val_ndcg10:       0.021400
+val_hr20:         0.067200
+val_ndcg20:       0.028900
+training_seconds: 300.2
+total_seconds:    312.5
+peak_vram_mb:     1234.5
+num_steps:        4500
+num_params:       1,638,400
+num_users:        22,363
+num_items:        12,101
+embedding_dim:    64
+num_layers:       3
+```
+
+Extract the key metric:
+```
+grep "^val_hr10:" run.log
+```
+
+## GNN results.tsv format
+
+Same 5-column TSV as the GPT mode:
+```
+commit	val_hr10	memory_gb	status	description
+```
+
+- `val_hr10` replaces `val_bpb` as the primary metric (higher = better)
+- statuses: `keep`, `discard`, `crash`
+
+## Experiment ideas to try
+
+1. **Larger embeddings**: `EMBEDDING_DIM = 128` or `256` — more capacity
+2. **More layers**: `NUM_LAYERS = 4` — deeper propagation
+3. **Fewer layers**: `NUM_LAYERS = 2` — less over-smoothing
+4. **Higher LR**: `LR = 3e-3` or `5e-3` with warmup
+5. **Stronger regularisation**: `L2_REG = 1e-3` — reduce overfitting
+6. **Larger batch**: `BATCH_SIZE = 4096` — more stable gradients
+7. **Hard negatives**: sample items popular among similar users
+8. **Popularity bias correction**: downweight popular items in loss
+9. **Softmax loss**: replace BPR with sampled softmax (InfoNCE / contrastive)
+10. **NGCF**: add learnable weight matrices to each conv layer
+11. **SimGCL**: add graph augmentation and contrastive regularisation
+12. **Category-specific tuning**: re-run prepare_gnn.py with a larger category
+
+## The experiment loop
+
+Same as the GPT mode — LOOP FOREVER until manually stopped:
+
+1. Check current git state
+2. Modify `train_gnn.py` with a hypothesis
+3. `git commit`
+4. `uv run train_gnn.py > run.log 2>&1`
+5. `grep "^val_hr10:\|^peak_vram_mb:" run.log`
+6. Log to results.tsv
+7. Keep if `val_hr10` improved; `git reset` otherwise
